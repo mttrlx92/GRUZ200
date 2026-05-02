@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>3D Планировщик грузов — авторазмещение и коллизии в реальном времени</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        /* Панель ввода */
+        #input-panel {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.94);
+            backdrop-filter: blur(12px);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 30;
+            transition: opacity 0.3s ease;
+        }
+        .input-card {
+            background: #1e2a3a;
+            color: white;
+            padding: 25px 35px;
+            border-radius: 28px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.6);
+            width: 620px;
+            max-width: 95vw;
+            max-height: 85vh;
+            overflow-y: auto;
+            border: 1px solid #4a627a;
+        }
+        .input-card::-webkit-scrollbar { width: 8px; }
+        .input-card::-webkit-scrollbar-track { background: #0f1a24; border-radius: 10px; }
+        .input-card::-webkit-scrollbar-thumb { background: #4a627a; border-radius: 10px; }
+        .input-card h2 { text-align: center; color: #ffd966; margin-top: 0; }
+        .dimension-group { display: flex; gap: 12px; }
+        .dimension-group div { flex: 1; }
+        label { display: block; margin-top: 15px; font-weight: bold; font-size: 0.9rem; }
+        input, .cargo-name-input {
+            width: 100%;
+            padding: 10px;
+            margin-top: 5px;
+            border-radius: 12px;
+            border: none;
+            background: #2d3e4f;
+            color: white;
+            font-size: 0.95rem;
+            box-sizing: border-box;
+        }
+        .cargo-item {
+            background: #0f1a24;
+            border-radius: 18px;
+            padding: 12px;
+            margin-top: 15px;
+            border: 1px solid #3a5a6e;
+        }
+        .cargo-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+            font-weight: bold;
+        }
+        .remove-cargo {
+            background: #b91c1c;
+            border: none;
+            color: white;
+            border-radius: 50%;
+            width: 28px;
+            height: 28px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: 0.2s;
+        }
+        .remove-cargo:hover { background: #ff4444; transform: scale(1.05); }
+        .btn-primary {
+            background: #2c7da0;
+            color: white;
+            border: none;
+            padding: 12px;
+            border-radius: 40px;
+            font-size: 1.1rem;
+            font-weight: bold;
+            width: 100%;
+            margin-top: 20px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        .btn-primary:hover { background: #1f5e7a; transform: translateY(-2px); }
+        .btn-secondary { background: #3a5a40; margin-top: 10px; }
+        .btn-secondary:hover { background: #4a7a50; }
+        .info-text { font-size: 0.75rem; text-align: center; margin-top: 20px; color: #b0c4de; }
+        
+        /* Кнопки управления внутри 3D */
+        .control-bar {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            display: flex;
+            gap: 12px;
+            z-index: 25;
+        }
+        .ctrl-btn {
+            background: #1e2a3a;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 40px;
+            font-weight: bold;
+            font-size: 0.9rem;
+            cursor: pointer;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+            transition: 0.2s;
+            backdrop-filter: blur(4px);
+        }
+        .ctrl-btn:hover { background: #2c7da0; transform: scale(1.02); }
+        .status-msg {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            background: rgba(0,0,0,0.75);
+            color: #aaffdd;
+            padding: 6px 14px;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            font-family: monospace;
+            pointer-events: none;
+            z-index: 25;
+        }
+    </style>
+</head>
+<body>
+    <div id="input-panel">
+        <div class="input-card">
+            <h2>📦 3D Планировщик кузова</h2>
+            <label>🚛 Габариты кузова (метры)</label>
+            <div class="dimension-group">
+                <div><input type="number" id="truck-length" step="0.1" value="4.0" placeholder="Длина (X)"></div>
+                <div><input type="number" id="truck-width" step="0.1" value="2.2" placeholder="Ширина (Z)"></div>
+                <div><input type="number" id="truck-height" step="0.1" value="2.0" placeholder="Высота (Y)"></div>
+            </div>
+            <div class="warning-text">🔹 Длина (X) — вдоль кузова, Ширина (Z) — поперёк, Высота (Y)</div>
+            <label>📦 Грузы (имя + размеры)</label>
+            <div id="cargo-list-container"></div>
+            <button id="add-cargo-btn" class="btn-primary btn-secondary">+ Добавить груз</button>
+            <button id="submit-btn" class="btn-primary">✅ ОК — Построить 3D сцену</button>
+            <div class="info-text">✔ После загрузки 3D: клик на груз → управление стрелками/манипулятором.<br>
+            ✨ Предметы падают вниз в реальном времени и краснеют при коллизии. 🚪 Синяя стена — ворота.</div>
+        </div>
+    </div>
+    <div id="canvas-container" style="width:100%; height:100%; position:absolute; top:0; left:0;"></div>
+    <div class="control-bar">
+        <button id="auto-arrange-btn" class="ctrl-btn">🔄 Авторазмещение</button>
+        <button id="export-snapshot-btn" class="ctrl-btn">📸 Экспорт (3 вида)</button>
+    </div>
+    <div id="status-msg" class="status-msg">✅ Готов</div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.128.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.128.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { TransformControls } from 'three/addons/controls/TransformControls.js';
+        
+        // DOM элементы
+        const inputPanel = document.getElementById('input-panel');
+        const cargoListContainer = document.getElementById('cargo-list-container');
+        const addCargoBtn = document.getElementById('add-cargo-btn');
+        const submitBtn = document.getElementById('submit-btn');
+        const autoArrangeBtn = document.getElementById('auto-arrange-btn');
+        const exportBtn = document.getElementById('export-snapshot-btn');
+        const statusDiv = document.getElementById('status-msg');
+        
+        let truckDimensions = { length: 4.0, width: 2.2, height: 2.0 };
+        let cargoItems = [];
+        let nextCargoId = 1;
+        
+        // 3D переменные
+        let scene, camera, renderer, controls, transformControls;
+        let truckGroup;
+        let cargoMeshes = new Map();     // id -> { mesh, textSprite, originalColor, originalMat }
+        let animationId = null;
+        let currentSelectedId = null;
+        let isDragging = false;
+        
+        function showStatus(msg, isError = false) {
+            statusDiv.textContent = msg;
+            statusDiv.style.color = isError ? '#ffaaaa' : '#aaffdd';
+            setTimeout(() => { if(statusDiv && !isError) statusDiv.textContent = '✅ Готов'; }, 1800);
+        }
+        
+        // -------------------- UI ввод --------------------
+        function renderCargoInputs() {
+            cargoListContainer.innerHTML = '';
+            if (cargoItems.length === 0) {
+                const placeholder = document.createElement('div');
+                placeholder.className = 'cargo-item';
+                placeholder.innerHTML = '<div style="text-align:center; padding:10px;">➕ Нажмите + Добавить груз</div>';
+                cargoListContainer.appendChild(placeholder);
+                return;
+            }
+            cargoItems.forEach((cargo) => {
+                const div = document.createElement('div');
+                div.className = 'cargo-item';
+                div.innerHTML = `
+                    <div class="cargo-header">
+                        <span>📦 ${cargo.name}</span>
+                        <button class="remove-cargo" data-id="${cargo.id}">✖</button>
+                    </div>
+                    <div><input type="text" class="cargo-name" value="${cargo.name}" placeholder="Название груза"></div>
+                    <div class="dimension-group" style="margin-top:8px;">
+                        <div><input type="number" step="0.1" class="cargo-length" value="${cargo.w}" placeholder="Длина X"></div>
+                        <div><input type="number" step="0.1" class="cargo-height" value="${cargo.h}" placeholder="Высота Y"></div>
+                        <div><input type="number" step="0.1" class="cargo-depth" value="${cargo.d}" placeholder="Ширина Z"></div>
+                    </div>
+                    <div style="margin-top:8px;">
+                        <input type="color" class="cargo-color" value="${cargo.color}" style="width:45px; height:35px;">
+                        <span style="margin-left:8px;">Цвет</span>
+                    </div>
+                `;
+                const nameInp = div.querySelector('.cargo-name');
+                const lenInp = div.querySelector('.cargo-length');
+                const heiInp = div.querySelector('.cargo-height');
+                const depInp = div.querySelector('.cargo-depth');
+                const colInp = div.querySelector('.cargo-color');
+                const update = () => {
+                    cargo.name = nameInp.value.trim() || `Груз ${cargo.id}`;
+                    cargo.w = Math.max(0.2, parseFloat(lenInp.value) || 0.5);
+                    cargo.h = Math.max(0.2, parseFloat(heiInp.value) || 0.5);
+                    cargo.d = Math.max(0.2, parseFloat(depInp.value) || 0.5);
+                    cargo.color = colInp.value;
+                };
+                nameInp.addEventListener('input', update);
+                lenInp.addEventListener('input', update);
+                heiInp.addEventListener('input', update);
+                depInp.addEventListener('input', update);
+                colInp.addEventListener('change', update);
+                div.querySelector('.remove-cargo').addEventListener('click', () => {
+                    cargoItems = cargoItems.filter(c => c.id !== cargo.id);
+                    renderCargoInputs();
+                });
+                cargoListContainer.appendChild(div);
+            });
+        }
+        
+        function addNewCargo() {
+            cargoItems.push({
+                id: nextCargoId++,
+                name: `Груз ${nextCargoId-1}`,
+                w: 0.8, h: 0.6, d: 0.8,
+                color: '#4d9de0',
+                position: null
+            });
+            renderCargoInputs();
+        }
+        addCargoBtn.addEventListener('click', addNewCargo);
+        // Стартовые грузы
+        cargoItems.push({ id: nextCargoId++, name: "Паллета A", w: 0.9, h: 0.5, d: 0.9, color: "#6c9ebf", position: null });
+        cargoItems.push({ id: nextCargoId++, name: "Ящик B", w: 1.0, h: 0.7, d: 0.8, color: "#e0a46b", position: null });
+        cargoItems.push({ id: nextCargoId++, name: "Коробка C", w: 0.6, h: 0.4, d: 0.6, color: "#6bcf7f", position: null });
+        renderCargoInputs();
+        
+        // ---------- Sprite с текстом ----------
+        function createTextSprite(message, bgColor = '#112233cc', textColor = '#ffffff', size = 0.35) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = bgColor;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.font = `Bold ${canvas.height * 0.22}px "Segoe UI"`;
+            ctx.fillStyle = textColor;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            let displayText = message.length > 16 ? message.slice(0,13)+'...' : message;
+            ctx.fillText(displayText, canvas.width/2, canvas.height/2);
+            const texture = new THREE.CanvasTexture(canvas);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
+            sprite.scale.set(size * 1.5, size * 0.75, 1);
+            return sprite;
+        }
+        
+        function updateSpritePosition(sprite, mesh, yOffset = 0.18) {
+            if (sprite && mesh) {
+                sprite.position.copy(mesh.position);
+                sprite.position.y += mesh.geometry.parameters.height / 2 + yOffset;
+            }
+        }
+        
+        // ---------- Функция гравитации / падения на пол или другой груз (real-time) ----------
+        function applyGravityAndSnap(mesh, cargoId, cargoSize, checkOnly = false) {
+            const truckBox = new THREE.Box3().setFromObject(truckGroup);
+            const floorY = truckBox.min.y + 0.03;
+            let newY = floorY + cargoSize.h / 2;
+            let collisionY = floorY;
+            
+            // Поиск верхней поверхности под данным грузом
+            for (let [otherId, data] of cargoMeshes.entries()) {
+                if (otherId === cargoId) continue;
+                const otherMesh = data.mesh;
+                const otherBox = new THREE.Box3().setFromObject(otherMesh);
+                // Временная копия текущего бокса (только по XZ)
+                const tempBox = new THREE.Box3().setFromObject(mesh);
+                tempBox.min.y = floorY;
+                tempBox.max.y = floorY + cargoSize.h;
+                if (tempBox.intersectsBox(otherBox)) {
+                    const topOther = otherBox.max.y;
+                    if (topOther > collisionY) collisionY = topOther;
+                }
+            }
+            if (collisionY > floorY) {
+                newY = collisionY + cargoSize.h / 2;
+            } else {
+                newY = floorY + cargoSize.h / 2;
+            }
+            const maxY = truckBox.max.y - cargoSize.h / 2;
+            newY = Math.min(newY, maxY);
+            if (!checkOnly && Math.abs(mesh.position.y - newY) > 0.01) {
+                mesh.position.y = newY;
+                return true;
+            }
+            mesh.position.y = newY;
+            return false;
+        }
+        
+        // Проверка пересечений (бокс-бокс + границы) и перекраска
+        function checkCollisionsAndColor() {
+            const cargoArray = Array.from(cargoMeshes.entries()).map(([id, data]) => ({
+                id, mesh: data.mesh, box: new THREE.Box3().setFromObject(data.mesh)
+            }));
+            const truckBox = new THREE.Box3().setFromObject(truckGroup);
+            const collisions = new Set();
+            // Границы кузова
+            for (let item of cargoArray) {
+                if (!truckBox.containsBox(item.box)) collisions.add(item.id);
+            }
+            // Взаимные пересечения
+            for (let i = 0; i < cargoArray.length; i++) {
+                for (let j = i+1; j < cargoArray.length; j++) {
+                    if (cargoArray[i].box.intersectsBox(cargoArray[j].box)) {
+                        collisions.add(cargoArray[i].id);
+                        collisions.add(cargoArray[j].id);
+                    }
+                }
+            }
+            for (let [id, { mesh, originalColor }] of cargoMeshes.entries()) {
+                if (collisions.has(id)) mesh.material.color.setHex(0xff5555);
+                else mesh.material.color.set(originalColor);
+            }
+            return collisions.size;
+        }
+        
+        // Обновление физики + коллизий В РЕАЛЬНОМ ВРЕМЕНИ (вызов при каждом изменении позиции)
+        function physicsUpdateForAll() {
+            let changed = false;
+            for (let [id, data] of cargoMeshes.entries()) {
+                const cargo = cargoItems.find(c => c.id === id);
+                if (cargo) {
+                    const was = data.mesh.position.y;
+                    applyGravityAndSnap(data.mesh, id, { w: cargo.w, h: cargo.h, d: cargo.d }, false);
+                    if (Math.abs(was - data.mesh.position.y) > 0.01) changed = true;
+                    if (data.textSprite) updateSpritePosition(data.textSprite, data.mesh, 0.18);
+                }
+            }
+            checkCollisionsAndColor();
+            if (changed) syncPositions();
+        }
+        
+        function syncPositions() {
+            for (let [id, { mesh }] of cargoMeshes.entries()) {
+                const cargo = cargoItems.find(c => c.id === id);
+                if (cargo) cargo.position = { x: mesh.position.x, y: mesh.position.y, z: mesh.position.z };
+            }
+        }
+        
+        // ---------- АВТОМАТИЧЕСКОЕ РАЗМЕЩЕНИЕ (жадный алгоритм по полу) ----------
+        function autoArrange() {
+            if (cargoMeshes.size === 0) return;
+            // Сортируем грузы по убыванию площади основания
+            const sorted = Array.from(cargoMeshes.entries()).map(([id, data]) => {
+                const cargo = cargoItems.find(c => c.id === id);
+                return { id, mesh: data.mesh, w: cargo.w, d: cargo.d, h: cargo.h };
+            }).sort((a,b) => (b.w*b.d) - (a.w*a.d));
+            
+            const truckL = truckDimensions.length;
+            const truckW = truckDimensions.width;
+            const placed = [];
+            
+            for (let item of sorted) {
+                let bestPos = null;
+                // Пробуем позиции вдоль длины и ширины с шагом 0.05
+                for (let x = -truckL/2 + item.w/2 + 0.05; x <= truckL/2 - item.w/2 - 0.05; x += 0.1) {
+                    for (let z = -truckW/2 + item.d/2 + 0.05; z <= truckW/2 - item.d/2 - 0.05; z += 0.1) {
+                        let ok = true;
+                        for (let p of placed) {
+                            if (Math.abs(x - p.x) < (item.w + p.w)/2 && Math.abs(z - p.z) < (item.d + p.d)/2) {
+                                ok = false;
+                                break;
+                            }
+                        }
+                        if (ok) {
+                            bestPos = { x, z };
+                            break;
+                        }
+                    }
+                    if (bestPos) break;
+                }
+                if (bestPos) {
+                    item.mesh.position.x = bestPos.x;
+                    item.mesh.position.z = bestPos.z;
+                    placed.push({ x: bestPos.x, z: bestPos.z, w: item.w, d: item.d });
+                } else {
+                    // fallback
+                    item.mesh.position.x = 0;
+                    item.mesh.position.z = 0;
+                }
+            }
+            // Применяем гравитацию и синхронизацию
+            for (let [id, data] of cargoMeshes.entries()) {
+                const cargo = cargoItems.find(c => c.id === id);
+                if (cargo) {
+                    applyGravityAndSnap(data.mesh, id, { w: cargo.w, h: cargo.h, d: cargo.d }, false);
+                    if (data.textSprite) updateSpritePosition(data.textSprite, data.mesh, 0.18);
+                }
+            }
+            syncPositions();
+            checkCollisionsAndColor();
+            showStatus('✨ Авторазмещение выполнено');
+        }
+        
+        // ---------- Построение сцены ----------
+        function build3DScene() {
+            if (animationId) cancelAnimationFrame(animationId);
+            if (renderer) {
+                renderer.dispose();
+                document.getElementById('canvas-container').innerHTML = '';
+            }
+            if (transformControls) transformControls.dispose();
+            cargoMeshes.clear();
+            
+            // Получение данных
+            const truckL = parseFloat(document.getElementById('truck-length').value) || 4.0;
+            const truckW = parseFloat(document.getElementById('truck-width').value) || 2.2;
+            const truckH = parseFloat(document.getElementById('truck-height').value) || 2.0;
+            truckDimensions = { length: truckL, width: truckW, height: truckH };
+            
+            // Обновление грузов из инпутов
+            const cargoDivs = document.querySelectorAll('#cargo-list-container .cargo-item');
+            const updated = [];
+            for (let i = 0; i < cargoItems.length && i < cargoDivs.length; i++) {
+                const cargo = cargoItems[i];
+                const div = cargoDivs[i];
+                const name = div.querySelector('.cargo-name').value.trim() || `Груз ${cargo.id}`;
+                const len = Math.max(0.2, parseFloat(div.querySelector('.cargo-length').value) || 0.5);
+                const hei = Math.max(0.2, parseFloat(div.querySelector('.cargo-height').value) || 0.5);
+                const dep = Math.max(0.2, parseFloat(div.querySelector('.cargo-depth').value) || 0.5);
+                const color = div.querySelector('.cargo-color').value;
+                updated.push({ ...cargo, name, w: len, h: hei, d: dep, color, position: cargo.position || null });
+            }
+            if (updated.length === 0) updated.push({ id:1, name:"Груз", w:0.8, h:0.6, d:0.8, color:"#ffaa66", position:null });
+            cargoItems = updated;
+            
+            // Three.js инициализация
+            const container = document.getElementById('canvas-container');
+            const width = window.innerWidth, height = window.innerHeight;
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0a0a2a);
+            scene.fog = new THREE.FogExp2(0x0a0a2a, 0.006);
+            camera = new THREE.PerspectiveCamera(45, width/height, 0.1, 1000);
+            camera.position.set(truckL*1.2, truckH*1.4, truckW*2.2);
+            camera.lookAt(0, truckH/2, 0);
+            renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+            renderer.setSize(width, height);
+            renderer.shadowMap.enabled = true;
+            container.appendChild(renderer.domElement);
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.target.set(0, truckH/2, 0);
+            
+            // Освещение
+            const ambient = new THREE.AmbientLight(0x404060);
+            scene.add(ambient);
+            const mainLight = new THREE.DirectionalLight(0xffffff, 1);
+            mainLight.position.set(2, 5, 3);
+            mainLight.castShadow = true;
+            scene.add(mainLight);
+            const fillLight = new THREE.PointLight(0x4466cc, 0.5);
+            fillLight.position.set(1,2,2);
+            scene.add(fillLight);
+            
+            // КУЗОВ (без лишних полосок)
+            truckGroup = new THREE.Group();
+            // Пол
+            const floorMat = new THREE.MeshStandardMaterial({ color: 0x5a6b7e, roughness: 0.6 });
+            const floor = new THREE.Mesh(new THREE.BoxGeometry(truckL, 0.05, truckW), floorMat);
+            floor.position.set(0, -0.025, 0);
+            floor.receiveShadow = true;
+            truckGroup.add(floor);
+            
+            // Стены (полупрозрачные, без лишних перекрытий)
+            const wallMat = new THREE.MeshPhongMaterial({ color: 0x8a9bb0, transparent: true, opacity: 0.2, side: THREE.DoubleSide });
+            const thick = 0.05;
+            // Задняя стена (дальняя)
+            const backWall = new THREE.Mesh(new THREE.BoxGeometry(truckL, truckH, thick), wallMat);
+            backWall.position.set(0, truckH/2, truckW/2);
+            truckGroup.add(backWall);
+            // Передняя стена (где ворота) — сделаем особую отметку синим цветом
+            const gateMat = new THREE.MeshPhongMaterial({ color: 0x3a86ff, transparent: true, opacity: 0.35, emissive: 0x004466 });
+            const frontGate = new THREE.Mesh(new THREE.BoxGeometry(truckL, truckH, thick), gateMat);
+            frontGate.position.set(0, truckH/2, -truckW/2);
+            truckGroup.add(frontGate);
+            // Левая и правая стены
+            const leftWall = new THREE.Mesh(new THREE.BoxGeometry(thick, truckH, truckW), wallMat);
+            leftWall.position.set(-truckL/2, truckH/2, 0);
+            truckGroup.add(leftWall);
+            const rightWall = new THREE.Mesh(new THREE.BoxGeometry(thick, truckH, truckW), wallMat);
+            rightWall.position.set(truckL/2, truckH/2, 0);
+            truckGroup.add(rightWall);
+            
+            // Добавляем надпись "ВОРОТА" на передней стене
+            const canvasGate = document.createElement('canvas');
+            canvasGate.width = 512;
+            canvasGate.height = 256;
+            const ctxGate = canvasGate.getContext('2d');
+            ctxGate.fillStyle = '#ffffffcc';
+            ctxGate.fillRect(0, 0, canvasGate.width, canvasGate.height);
+            ctxGate.font = 'Bold 48px "Segoe UI"';
+            ctxGate.fillStyle = '#003366';
+            ctxGate.textAlign = 'center';
+            ctxGate.fillText('🚪 ВОРОТА', canvasGate.width/2, canvasGate.height/2);
+            const gateTexture = new THREE.CanvasTexture(canvasGate);
+            const gateSign = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.6), new THREE.MeshBasicMaterial({ map: gateTexture, side: THREE.DoubleSide, transparent: true }));
+            gateSign.position.set(0, truckH*0.7, -truckW/2 - 0.03);
+            truckGroup.add(gateSign);
+            
+            scene.add(truckGroup);
+            
+            // TransformControls
+            transformControls = new TransformControls(camera, renderer.domElement);
+            transformControls.addEventListener('dragging-changed', (event) => {
+                controls.enabled = !event.value;
+                isDragging = event.value;
+                if (!event.value && currentSelectedId !== null) {
+                    // После перемещения: физика + коллизии
+                    physicsUpdateForAll();
+                    syncPositions();
+                    checkCollisionsAndColor();
+                }
+            });
+            transformControls.addEventListener('objectChange', () => {
+                if (currentSelectedId && isDragging) {
+                    // Во время перемещения работаем физику ЛИШЬ ДЛЯ ТЕКУЩЕГО? но лучше всю физику
+                    physicsUpdateForAll();
+                    const entry = cargoMeshes.get(currentSelectedId);
+                    if (entry && entry.textSprite) updateSpritePosition(entry.textSprite, entry.mesh, 0.18);
+                }
+            });
+            scene.add(transformControls);
+            
+            // Создание грузов
+            cargoItems.forEach((cargo, idx) => {
+                const geom = new THREE.BoxGeometry(cargo.w, cargo.h, cargo.d);
+                const mat = new THREE.MeshStandardMaterial({ color: cargo.color, roughness: 0.3 });
+                const mesh = new THREE.Mesh(geom, mat);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                mesh.userData = { cargoId: cargo.id };
+                let posX = 0, posZ = 0;
+                if (cargo.position && typeof cargo.position.x === 'number') {
+                    posX = cargo.position.x;
+                    posZ = cargo.position.z;
+                } else {
+                    const maxX = (truckL - cargo.w)/2 - 0.1;
+                    const maxZ = (truckW - cargo.d)/2 - 0.1;
+                    const cols = Math.max(1, Math.ceil(Math.sqrt(cargoItems.length)));
+                    const row = Math.floor(idx / cols);
+                    const col = idx % cols;
+                    posX = -maxX + (col / (cols-1 || 1)) * (maxX*2);
+                    posZ = -maxZ + (row / (Math.ceil(cargoItems.length/cols)-1 || 1)) * (maxZ*2);
+                    posX = Math.min(maxX, Math.max(-maxX, posX));
+                    posZ = Math.min(maxZ, Math.max(-maxZ, posZ));
+                }
+                mesh.position.set(posX, 0, posZ);
+                scene.add(mesh);
+                const sprite = createTextSprite(cargo.name, '#112233cc', '#ffffff', 0.32);
+                scene.add(sprite);
+                cargoMeshes.set(cargo.id, { mesh, textSprite: sprite, originalColor: cargo.color });
+                cargo.position = { x: mesh.position.x, y: mesh.position.y, z: mesh.position.z };
+            });
+            
+            // Первичное применение физики и коллизий
+            physicsUpdateForAll();
+            
+            // Выбор груза кликом
+            const raycaster = new THREE.Raycaster();
+            const mouse = new THREE.Vector2();
+            renderer.domElement.addEventListener('click', (e) => {
+                if (transformControls.dragging) return;
+                const rect = renderer.domElement.getBoundingClientRect();
+                mouse.x = ((e.clientX - rect.left)/rect.width)*2 - 1;
+                mouse.y = -((e.clientY - rect.top)/rect.height)*2 + 1;
+                raycaster.setFromCamera(mouse, camera);
+                const intersects = raycaster.intersectObjects(Array.from(cargoMeshes.values()).map(v=>v.mesh));
+                if (intersects.length) {
+                    const selMesh = intersects[0].object;
+                    const cargoId = selMesh.userData.cargoId;
+                    if (cargoId) {
+                        if (transformControls.object === selMesh) return;
+                        transformControls.detach();
+                        transformControls.attach(selMesh);
+                        currentSelectedId = cargoId;
+                        showStatus(`🔧 Управление: ${cargoItems.find(c=>c.id===cargoId)?.name}`);
+                    }
+                } else {
+                    transformControls.detach();
+                    currentSelectedId = null;
+                }
+            });
+            
+            // Анимационный цикл с реальным временем физики
+            function animate() {
+                if (!renderer) return;
+                // Если не перетаскиваем — всё равно поддерживаем гравитацию, если что-то стоит в воздухе (но не нужно)
+                if (!isDragging) {
+                    // Легкая коррекция (на всякий случай)
+                    let needUpdate = false;
+                    for (let [id, data] of cargoMeshes.entries()) {
+                        const cargo = cargoItems.find(c => c.id === id);
+                        if (cargo) {
+                            const oldY = data.mesh.position.y;
+                            applyGravityAndSnap(data.mesh, id, { w: cargo.w, h: cargo.h, d: cargo.d }, false);
+                            if (Math.abs(oldY - data.mesh.position.y) > 0.005) needUpdate = true;
+                        }
+                    }
+                    if (needUpdate) checkCollisionsAndColor();
+                }
+                controls.update();
+                renderer.render(scene, camera);
+                animationId = requestAnimationFrame(animate);
+            }
+            animate();
+            
+            window.addEventListener('resize', () => {
+                if(!renderer) return;
+                camera.aspect = window.innerWidth/window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+        
+        // Экспорт 3 видов
+        async function exportThreeViews() {
+            if (!renderer || !scene) return;
+            const oldPos = camera.position.clone();
+            const oldTarget = controls.target.clone();
+            const oldEnabled = controls.enabled;
+            controls.enabled = false;
+            const views = [
+                { name: 'front', pos: new THREE.Vector3(0, truckDimensions.height/2, truckDimensions.width + 1.8), target: new THREE.Vector3(0, truckDimensions.height/2, 0) },
+                { name: 'side',  pos: new THREE.Vector3(truckDimensions.length + 2.0, truckDimensions.height/2, 0), target: new THREE.Vector3(0, truckDimensions.height/2, 0) },
+                { name: 'top',   pos: new THREE.Vector3(0, truckDimensions.height + 2.5, 0), target: new THREE.Vector3(0, truckDimensions.height/2, 0) }
+            ];
+            const images = [];
+            for (let v of views) {
+                camera.position.copy(v.pos);
+                controls.target.copy(v.target);
+                controls.update();
+                renderer.render(scene, camera);
+                await new Promise(r => setTimeout(r, 80));
+                const url = renderer.domElement.toDataURL('image/png');
+                images.push(url);
+            }
+            camera.position.copy(oldPos);
+            controls.target.copy(oldTarget);
+            controls.enabled = oldEnabled;
+            controls.update();
+            
+            const imgs = await Promise.all(images.map(url => {
+                return new Promise((resolve) => {
+                    const img = new Image();
+                    img.onload = () => resolve(img);
+                    img.src = url;
+                });
+            }));
+            const canvas = document.createElement('canvas');
+            const w = imgs[0].width, h = imgs[0].height;
+            canvas.width = w * 3;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#1a1a2e';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(imgs[0], 0, 0);
+            ctx.drawImage(imgs[1], w, 0);
+            ctx.drawImage(imgs[2], w*2, 0);
+            ctx.fillStyle = 'white';
+            ctx.font = 'bold 20px "Segoe UI"';
+            ctx.fillText('Вид спереди (ворота)', 20, 40);
+            ctx.fillText('Вид сбоку', w+20, 40);
+            ctx.fillText('Вид сверху', w*2+20, 40);
+            const link = document.createElement('a');
+            link.download = `truck_3views.png`;
+            link.href = canvas.toDataURL();
+            link.click();
+            showStatus('📸 Экспорт сохранён');
+        }
+        
+        // Кнопки
+        autoArrangeBtn.addEventListener('click', autoArrange);
+        exportBtn.addEventListener('click', exportThreeViews);
+        submitBtn.addEventListener('click', () => {
+            inputPanel.style.display = 'none';
+            setTimeout(() => build3DScene(), 80);
+        });
+        
+        console.log('Приложение загружено. Настройте грузы и нажмите ОК.');
+    </script>
+</body>
+</html>
